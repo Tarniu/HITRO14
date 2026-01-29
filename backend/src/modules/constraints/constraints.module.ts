@@ -1,0 +1,16 @@
+/**
+ * CONSTRAINTS MODULE
+ * 
+ * Manages participant availability constraints for scheduling.
+ */
+
+import { Module } from '@nestjs/common';
+import { ConstraintsController } from './constraints.controller';
+import { ConstraintsService } from './constraints.service';
+
+@Module({
+  controllers: [ConstraintsController],
+  providers: [ConstraintsService],
+  exports: [ConstraintsService],
+})
+export class ConstraintsModule {}

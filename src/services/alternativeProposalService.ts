@@ -1,0 +1,652 @@
+/**
+ * ALTERNATIVE PROPOSAL SERVICE
+ * 
+ * AI-powered service to generate alternative scenarios for Change Orders
+ * Analyzes cost drivers and suggests smart alternatives to reduce client costs
+ */
+
+import {
+  AlternativeScenario,
+  AlternativeType,
+  ApprovalContext,
+  AlternativeChanges,
+  CostComparison,
+} from '../types/clientApproval';
+import { ChangeOrder, ChangeOrderType } from '../types/changeOrder';
+import { ExpenseCategory } from '../types/expense';
+import { findAlternativeDates } from '../utils/surchargeCalculator';
+
+// ============================================================================
+// MAIN GENERATION FUNCTION
+// ============================================================================
+
+/**
+ * Generate alternative scenarios for a Change Order
+ */
+export async function generateAlternatives(
+  context: ApprovalContext
+): Promise<AlternativeScenario[]> {
+  const alternatives: AlternativeScenario[] = [];
+  
+  const { changeOrder, relatedExpenses, constraints } = context;
+  
+  // Determine what type of Change Order this is
+  const coType = changeOrder.type;
+  
+  // Generate alternatives based on CO type
+  switch (coType) {
+    case 'EXPENSE_REIMBURSEMENT':
+      alternatives.push(...await generateExpenseAlternatives(context));
+      break;
+    
+    case 'SCOPE_INCREASE':
+      alternatives.push(...await generateScopeAlternatives(context));
+      break;
+    
+    case 'RUSH_FEE':
+      alternatives.push(...await generateRushAlternatives(context));
+      break;
+    
+    case 'TALENT_UPGRADE':
+      alternatives.push(...await generateTalentAlternatives(context));
+      break;
+    
+    case 'OVERTIME':
+      alternatives.push(...await generateOvertimeAlternatives(context));
+      break;
+    
+    default:
+      // Generic alternatives
+      alternatives.push(...await generateGenericAlternatives(context));
+  }
+  
+  // Always add "Accept as-is" option
+  alternatives.push(createAcceptOption(context));
+  
+  // Sort by feasibility and savings
+  alternatives.sort((a, b) => {
+    // Prioritize recommended
+    if (a.recommended && !b.recommended) return -1;
+    if (!a.recommended && b.recommended) return 1;
+    
+    // Then by savings
+    if (a.savings !== b.savings) return b.savings - a.savings;
+    
+    // Then by feasibility
+    return b.feasibilityScore - a.feasibilityScore;
+  });
+  
+  return alternatives;
+}
+
+// ============================================================================
+// EXPENSE ALTERNATIVES
+// ============================================================================
+
+async function generateExpenseAlternatives(
+  context: ApprovalContext
+): Promise<AlternativeScenario[]> {
+  const alternatives: AlternativeScenario[] = [];
+  const { changeOrder, relatedExpenses, originalDate, originalLocation } = context;
+  
+  if (!relatedExpenses || relatedExpenses.length === 0) {
+    return alternatives;
+  }
+  
+  // Check for travel expenses
+  const travelExpenses = relatedExpenses.filter(e => 
+    e.category.includes('TRAVEL')
+  );
+  
+  if (travelExpenses.length > 0) {
+    const totalTravel = travelExpenses.reduce((sum, e) => sum + e.amount, 0);
+    
+    // Alternative 1: Change location to avoid travel
+    if (context.constraints.locationFlexibility !== 'NONE') {
+      alternatives.push({
+        id: `alt-change-location-${Date.now()}`,
+        type: 'CHANGE_LOCATION',
+        title: 'Zmień lokalizację na bliższą talentom',
+        titleEn: 'Change Location Closer to Talent',
+        description: `Przeniesienie sesji do lokalizacji bliżej talentów eliminuje koszty podróży (${totalTravel} PLN).`,
+        descriptionEn: `Moving the shoot closer to talent eliminates travel costs (${totalTravel} PLN).`,
+        originalCost: changeOrder.adjustmentAmount,
+        newCost: changeOrder.adjustmentAmount - totalTravel,
+        savings: totalTravel,
+        savingsPercentage: Math.round((totalTravel / changeOrder.adjustmentAmount) * 100),
+        pros: [
+          'Eliminuje wszystkie koszty podróży',
+          'Talenty są bardziej wypoczęte',
+          'Mniej ryzyka opóźnień',
+        ],
+        prosEn: [
+          'Eliminates all travel costs',
+          'Talents are more rested',
+          'Less risk of delays',
+        ],
+        cons: [
+          'Może wymagać znalezienia nowej lokalizacji',
+          'Ewentualne dodatkowe koszty wynajmu studia',
+        ],
+        consEn: [
+          'May require finding new venue',
+          'Potential additional studio rental costs',
+        ],
+        requiresPMApproval: true,
+        requiresTalentApproval: false,
+        feasibilityScore: context.constraints.locationFlexibility === 'HIGH' ? 85 : 60,
+        riskLevel: 'LOW',
+        changes: {
+          newLocation: 'Bliżej talentów (do ustalenia z PM)',
+        },
+        recommended: totalTravel > changeOrder.adjustmentAmount * 0.5, // If travel > 50% of cost
+        autoGenerated: true,
+        createdAt: new Date().toISOString(),
+      });
+    }
+    
+    // Alternative 2: Hire local talent
+    alternatives.push({
+      id: `alt-hire-local-${Date.now()}`,
+      type: 'HIRE_LOCAL',
+      title: 'Zatrudnij lokalny zespół',
+      titleEn: 'Hire Local Team',
+      description: `Zamiast pokrywać koszty podróży, zatrudnij lokalnych profesjonalistów w miejscu sesji.`,
+      descriptionEn: `Instead of covering travel costs, hire local professionals at the shoot location.`,
+      originalCost: changeOrder.adjustmentAmount,
+      newCost: 0, // Assuming base price already includes talent
+      savings: totalTravel,
+      savingsPercentage: Math.round((totalTravel / changeOrder.adjustmentAmount) * 100),
+      pros: [
+        'Zero kosztów podróży',
+        'Lokalni znają najlepsze miejsca',
+        'Łatwiejsza logistyka',
+      ],
+      prosEn: [
+        'Zero travel costs',
+        'Locals know best locations',
+        'Easier logistics',
+      ],
+      cons: [
+        'Inny zespół - może być inna jakość',
+        'Brak historii współpracy',
+      ],
+      consEn: [
+        'Different team - quality may vary',
+        'No previous collaboration history',
+      ],
+      requiresPMApproval: true,
+      requiresTalentApproval: true,
+      feasibilityScore: 70,
+      riskLevel: 'MEDIUM',
+      recommended: false,
+      autoGenerated: true,
+      createdAt: new Date().toISOString(),
+    });
+    
+    // Alternative 3: Remote direction
+    if (travelExpenses.some(e => e.description.includes('director') || e.description.includes('producer'))) {
+      alternatives.push({
+        id: `alt-remote-${Date.now()}`,
+        type: 'REMOTE_DIRECTION',
+        title: 'Zdalna reżyseria przez video call',
+        titleEn: 'Remote Direction via Video Call',
+        description: `Reżyser kieruje sesją zdalnie przez Zoom/Teams, eliminując koszty podróży.`,
+        descriptionEn: `Director manages shoot remotely via Zoom/Teams, eliminating travel costs.`,
+        originalCost: changeOrder.adjustmentAmount,
+        newCost: changeOrder.adjustmentAmount - (totalTravel * 0.5), // Save 50% of travel
+        savings: totalTravel * 0.5,
+        savingsPercentage: Math.round(((totalTravel * 0.5) / changeOrder.adjustmentAmount) * 100),
+        pros: [
+          'Znaczne oszczędności na podróży',
+          'Efektywne czasowo',
+          'Sprawdzone w pandemii',
+        ],
+        prosEn: [
+          'Significant travel savings',
+          'Time efficient',
+          'Proven during pandemic',
+        ],
+        cons: [
+          'Mniej kontroli na planie',
+          'Wymaga dobrego internetu',
+          'Trudniejsza komunikacja z zespołem',
+        ],
+        consEn: [
+          'Less on-set control',
+          'Requires good internet',
+          'Communication challenges',
+        ],
+        requiresPMApproval: true,
+        requiresTalentApproval: true,
+        feasibilityScore: 75,
+        riskLevel: 'MEDIUM',
+        recommended: totalTravel > 500,
+        autoGenerated: true,
+        createdAt: new Date().toISOString(),
+      });
+    }
+  }
+  
+  // Check for per diem expenses
+  const perDiemExpenses = relatedExpenses.filter(e => 
+    e.category === 'MEALS_PER_DIEM'
+  );
+  
+  if (perDiemExpenses.length > 0) {
+    const totalPerDiem = perDiemExpenses.reduce((sum, e) => sum + e.amount, 0);
+    
+    // Alternative: Compress schedule to reduce days
+    alternatives.push({
+      id: `alt-compress-${Date.now()}`,
+      type: 'COMPRESS_SCHEDULE',
+      title: 'Skompresuj harmonogram do 1 dnia',
+      titleEn: 'Compress Schedule to 1 Day',
+      description: `Zamiast 2-dniowej sesji, wykonaj wszystko w ciągu 1 dnia (wymaga efektywnej organizacji).`,
+      descriptionEn: `Instead of 2-day shoot, complete everything in 1 day (requires efficient planning).`,
+      originalCost: changeOrder.adjustmentAmount,
+      newCost: changeOrder.adjustmentAmount - (totalPerDiem * 0.5),
+      savings: totalPerDiem * 0.5,
+      savingsPercentage: Math.round(((totalPerDiem * 0.5) / changeOrder.adjustmentAmount) * 100),
+      pros: [
+        'Oszczędność na diecie',
+        'Oszczędność czasu zespołu',
+        'Szybsza dostawa materiałów',
+      ],
+      prosEn: [
+        'Save on per diem',
+        'Save team time',
+        'Faster delivery',
+      ],
+      cons: [
+        'Intensywny dzień dla zespołu',
+        'Może być stresujący',
+        'Mniej czasu na „magic moments"',
+      ],
+      consEn: [
+        'Intensive day for team',
+        'Can be stressful',
+        'Less time for "magic moments"',
+      ],
+      requiresPMApproval: true,
+      requiresTalentApproval: true,
+      feasibilityScore: 65,
+      riskLevel: 'MEDIUM',
+      changes: {
+        newDuration: 1,
+        newDayCount: 1,
+      },
+      recommended: false,
+      autoGenerated: true,
+      createdAt: new Date().toISOString(),
+    });
+  }
+  
+  return alternatives;
+}
+
+// ============================================================================
+// RUSH ALTERNATIVES
+// ============================================================================
+
+async function generateRushAlternatives(
+  context: ApprovalContext
+): Promise<AlternativeScenario[]> {
+  const alternatives: AlternativeScenario[] = [];
+  const { changeOrder, originalDate, constraints } = context;
+  
+  if (constraints.dateFlexibility === 'NONE') {
+    return alternatives; // Can't change date
+  }
+  
+  // Alternative: Move date to avoid rush
+  const rushSavings = changeOrder.adjustmentAmount; // Full rush fee
+  
+  alternatives.push({
+    id: `alt-move-date-${Date.now()}`,
+    type: 'CHANGE_DATE',
+    title: 'Przesuń datę o kilka dni',
+    titleEn: 'Move Date by a Few Days',
+    description: `Przesunięcie sesji o 7-14 dni eliminuje opłatę RUSH i daje więcej czasu na przygotowanie.`,
+    descriptionEn: `Moving the shoot by 7-14 days eliminates RUSH fee and provides more preparation time.`,
+    originalCost: changeOrder.adjustmentAmount,
+    newCost: 0,
+    savings: rushSavings,
+    savingsPercentage: 100,
+    pros: [
+      `Oszczędność ${rushSavings} PLN`,
+      'Więcej czasu na przygotowanie',
+      'Lepsza jakość dzięki mniejszemu stresowi',
+      'Większa dostępność talentów',
+    ],
+    prosEn: [
+      `Save ${rushSavings} PLN`,
+      'More preparation time',
+      'Better quality with less stress',
+      'More talent availability',
+    ],
+    cons: [
+      'Opóźnia dostawę materiałów',
+      'Może kolidować z innymi planami',
+    ],
+    consEn: [
+      'Delays material delivery',
+      'May conflict with other plans',
+    ],
+    requiresPMApproval: true,
+    requiresTalentApproval: true,
+    estimatedTimeToImplement: '1 hour',
+    feasibilityScore: constraints.dateFlexibility === 'HIGH' ? 90 : 60,
+    riskLevel: 'LOW',
+    changes: {
+      newDate: 'Za 14 dni (do ustalenia z PM)',
+    },
+    recommended: true,
+    autoGenerated: true,
+    createdAt: new Date().toISOString(),
+  });
+  
+  return alternatives;
+}
+
+// ============================================================================
+// SCOPE ALTERNATIVES
+// ============================================================================
+
+async function generateScopeAlternatives(
+  context: ApprovalContext
+): Promise<AlternativeScenario[]> {
+  const alternatives: AlternativeScenario[] = [];
+  const { changeOrder, constraints } = context;
+  
+  if (constraints.scopeFlexibility === 'NONE') {
+    return alternatives;
+  }
+  
+  // Alternative: Reduce scope to lower cost
+  const scopeReduction = changeOrder.adjustmentAmount * 0.5; // Assume 50% reduction
+  
+  alternatives.push({
+    id: `alt-reduce-scope-${Date.now()}`,
+    type: 'REDUCE_SCOPE',
+    title: 'Zmniejsz zakres deliverables',
+    titleEn: 'Reduce Scope of Deliverables',
+    description: `Zmniejsz liczbę ujęć, edycji lub finałowych materiałów o około 30-50%.`,
+    descriptionEn: `Reduce number of shots, edits, or final materials by approximately 30-50%.`,
+    originalCost: changeOrder.adjustmentAmount,
+    newCost: changeOrder.adjustmentAmount - scopeReduction,
+    savings: scopeReduction,
+    savingsPercentage: 50,
+    pros: [
+      `Oszczędność ${scopeReduction} PLN`,
+      'Szybsza dostawa',
+      'Mniej skomplikowana produkcja',
+    ],
+    prosEn: [
+      `Save ${scopeReduction} PLN`,
+      'Faster delivery',
+      'Less complex production',
+    ],
+    cons: [
+      'Mniej materiałów końcowych',
+      'Mniejsza elastyczność w post-produkcji',
+    ],
+    consEn: [
+      'Fewer final materials',
+      'Less flexibility in post-production',
+    ],
+    requiresPMApproval: true,
+    requiresTalentApproval: false,
+    feasibilityScore: constraints.scopeFlexibility === 'HIGH' ? 80 : 50,
+    riskLevel: 'LOW',
+    changes: {
+      reducedDeliverables: ['Mniej ujęć', 'Krótsza edycja', 'Mniej wersji'],
+    },
+    recommended: constraints.scopeFlexibility === 'HIGH',
+    autoGenerated: true,
+    createdAt: new Date().toISOString(),
+  });
+  
+  return alternatives;
+}
+
+// ============================================================================
+// OVERTIME ALTERNATIVES
+// ============================================================================
+
+async function generateOvertimeAlternatives(
+  context: ApprovalContext
+): Promise<AlternativeScenario[]> {
+  const alternatives: AlternativeScenario[] = [];
+  const { changeOrder } = context;
+  
+  // Alternative: Split shoot into 2 days instead of overtime
+  const overtimeCost = changeOrder.adjustmentAmount;
+  const secondDayCost = overtimeCost * 0.7; // Second day might be 70% of overtime cost
+  
+  alternatives.push({
+    id: `alt-split-shoot-${Date.now()}`,
+    type: 'SPLIT_SHOOT',
+    title: 'Podziel sesję na 2 dni',
+    titleEn: 'Split Shoot into 2 Days',
+    description: `Zamiast przedłużać 1 dzień (z nadgodzinami), podziel na 2 normalne dni pracy.`,
+    descriptionEn: `Instead of extending 1 day (with overtime), split into 2 regular workdays.`,
+    originalCost: overtimeCost,
+    newCost: secondDayCost,
+    savings: overtimeCost - secondDayCost,
+    savingsPercentage: Math.round(((overtimeCost - secondDayCost) / overtimeCost) * 100),
+    pros: [
+      'Mniejszy koszt niż nadgodziny',
+      'Zespół bardziej wypoczęty',
+      'Więcej czasu na kreatywność',
+    ],
+    prosEn: [
+      'Lower cost than overtime',
+      'Team more rested',
+      'More time for creativity',
+    ],
+    cons: [
+      'Dodatkowy dzień w kalendarzu',
+      'Ewentualnie dodatkowe koszty logistyczne',
+    ],
+    consEn: [
+      'Additional day in calendar',
+      'Potentially additional logistics costs',
+    ],
+    requiresPMApproval: true,
+    requiresTalentApproval: true,
+    feasibilityScore: 70,
+    riskLevel: 'LOW',
+    changes: {
+      newDayCount: 2,
+    },
+    recommended: true,
+    autoGenerated: true,
+    createdAt: new Date().toISOString(),
+  });
+  
+  return alternatives;
+}
+
+// ============================================================================
+// TALENT ALTERNATIVES
+// ============================================================================
+
+async function generateTalentAlternatives(
+  context: ApprovalContext
+): Promise<AlternativeScenario[]> {
+  const alternatives: AlternativeScenario[] = [];
+  const { changeOrder } = context;
+  
+  // Alternative: Use original talent without upgrade
+  const upgradeCost = changeOrder.adjustmentAmount;
+  
+  alternatives.push({
+    id: `alt-keep-original-${Date.now()}`,
+    type: 'CUSTOM',
+    title: 'Zachowaj oryginalny zespół',
+    titleEn: 'Keep Original Team',
+    description: `Zrezygnuj z upgrade'u talentów i pracuj z oryginalnie zaplanowanym zespołem.`,
+    descriptionEn: `Decline talent upgrade and work with originally planned team.`,
+    originalCost: upgradeCost,
+    newCost: 0,
+    savings: upgradeCost,
+    savingsPercentage: 100,
+    pros: [
+      `Oszczędność ${upgradeCost} PLN`,
+      'Oryginalny zespół już jest przygotowany',
+      'Sprawdzona jakość',
+    ],
+    prosEn: [
+      `Save ${upgradeCost} PLN`,
+      'Original team already prepared',
+      'Proven quality',
+    ],
+    cons: [
+      'Brak dodatkowej ekspertyzy premium talentów',
+      'Może być mniejsza elastyczność',
+    ],
+    consEn: [
+      'Missing additional premium talent expertise',
+      'May have less flexibility',
+    ],
+    requiresPMApproval: false,
+    requiresTalentApproval: false,
+    feasibilityScore: 95,
+    riskLevel: 'LOW',
+    recommended: true,
+    autoGenerated: true,
+    createdAt: new Date().toISOString(),
+  });
+  
+  return alternatives;
+}
+
+// ============================================================================
+// GENERIC ALTERNATIVES
+// ============================================================================
+
+async function generateGenericAlternatives(
+  context: ApprovalContext
+): Promise<AlternativeScenario[]> {
+  const alternatives: AlternativeScenario[] = [];
+  
+  // Generic "negotiate" option
+  alternatives.push({
+    id: `alt-negotiate-${Date.now()}`,
+    type: 'CUSTOM',
+    title: 'Negocjuj z PM',
+    titleEn: 'Negotiate with PM',
+    description: `Rozpocznij negocjacje z PM, aby znaleźć kompromis.`,
+    descriptionEn: `Start negotiations with PM to find a compromise.`,
+    originalCost: context.changeOrder.adjustmentAmount,
+    newCost: context.changeOrder.adjustmentAmount * 0.7, // Assume 30% reduction
+    savings: context.changeOrder.adjustmentAmount * 0.3,
+    savingsPercentage: 30,
+    pros: [
+      'Możliwość osiągnięcia kompromisu',
+      'Zachowanie dobrych relacji',
+    ],
+    prosEn: [
+      'Possibility of reaching compromise',
+      'Maintaining good relationships',
+    ],
+    cons: [
+      'Wymaga czasu na komunikację',
+      'Nie gwarantuje oszczędności',
+    ],
+    consEn: [
+      'Requires communication time',
+      'No guaranteed savings',
+    ],
+    requiresPMApproval: true,
+    requiresTalentApproval: false,
+    feasibilityScore: 60,
+    riskLevel: 'LOW',
+    recommended: false,
+    autoGenerated: true,
+    createdAt: new Date().toISOString(),
+  });
+  
+  return alternatives;
+}
+
+// ============================================================================
+// ACCEPT OPTION (always available)
+// ============================================================================
+
+function createAcceptOption(context: ApprovalContext): AlternativeScenario {
+  return {
+    id: `alt-accept-${Date.now()}`,
+    type: 'CUSTOM',
+    title: 'Zaakceptuj zwiększenie kosztów',
+    titleEn: 'Accept Cost Increase',
+    description: `Zaakceptuj dodatkowe koszty i kontynuuj projekt zgodnie z planem.`,
+    descriptionEn: `Accept the additional costs and continue the project as planned.`,
+    originalCost: context.changeOrder.adjustmentAmount,
+    newCost: context.changeOrder.adjustmentAmount,
+    savings: 0,
+    savingsPercentage: 0,
+    pros: [
+      'Brak zmian w projekcie',
+      'Zachowanie oryginalnej jakości',
+      'Najmniej ryzyka',
+    ],
+    prosEn: [
+      'No changes to project',
+      'Maintaining original quality',
+      'Least risk',
+    ],
+    cons: [
+      'Wyższy koszt',
+      'Brak oszczędności',
+    ],
+    consEn: [
+      'Higher cost',
+      'No savings',
+    ],
+    requiresPMApproval: false,
+    requiresTalentApproval: false,
+    feasibilityScore: 100,
+    riskLevel: 'LOW',
+    recommended: false,
+    autoGenerated: false,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+// ============================================================================
+// COST COMPARISON
+// ============================================================================
+
+export function generateCostComparison(
+  scenarios: AlternativeScenario[]
+): CostComparison {
+  const mappedScenarios = scenarios.map(s => ({
+    id: s.id,
+    name: s.title,
+    cost: s.newCost,
+    savings: s.savings,
+    pros: s.pros,
+    cons: s.cons,
+    recommended: s.recommended,
+  }));
+  
+  // Find best savings
+  const bestSavings = mappedScenarios.reduce((best, curr) => 
+    curr.savings > best.savings ? curr : best
+  );
+  
+  // Find recommended
+  const recommended = mappedScenarios.find(s => s.recommended) || mappedScenarios[0];
+  
+  // Current = accept option
+  const acceptOption = mappedScenarios.find(s => s.savings === 0) || mappedScenarios[0];
+  
+  return {
+    scenarios: mappedScenarios,
+    currentScenario: acceptOption.id,
+    bestSavingsScenario: bestSavings.id,
+    recommendedScenario: recommended.id,
+  };
+}

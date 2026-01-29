@@ -1,0 +1,111 @@
+# Supabase Configuration for HITRO
+# Generated: 2025-12-11
+
+[project]
+# Replace with your Supabase project reference ID
+ref = "your-project-id"
+
+# Project settings
+[api]
+enabled = true
+# API URL is automatically generated: https://<project-ref>.supabase.co
+port = 54321
+# Database URL
+db_url = "postgresql://postgres:postgres@localhost:54322/postgres"
+
+# Auth settings
+[auth]
+enabled = true
+# The base URL of your website. Used as an allow-list for redirects and for constructing URLs used in emails.
+site_url = "http://localhost:3000"
+additional_redirect_urls = ["https://your-production-domain.com"]
+# A URL to redirect to after verification of email
+email_redirect_urls = ["http://localhost:3000/auth/callback"]
+jwt_expiry = 86400  # 24 hours
+enable_signup = true
+
+[auth.email]
+enable_signup = true
+double_confirm_changes_enabled = true
+enable_confirmations = false
+
+# Storage settings
+[storage]
+file_size_limit = "50MB"
+
+# Rate limiting (database-based with our custom implementation)
+[ratelimit]
+# Using audit_log table for rate limiting
+# Configured in Edge Functions with our rate-limiter.ts
+
+# Database settings
+[db]
+port = 54322
+major_version = 15
+
+# Edge Functions
+[functions]
+# Environment variables for Edge Functions
+[functions.env]
+# Email Provider Configuration
+EMAIL_PROVIDER = "sendgrid"  # Options: sendgrid, resend, aws-ses
+SENDGRID_API_KEY = "your-sendgrid-api-key"
+RESEND_API_KEY = "your-resend-api-key"
+
+# AWS KMS for backup encryption
+AWS_ACCESS_KEY_ID = "your-aws-access-key"
+AWS_SECRET_ACCESS_KEY = "your-aws-secret-key"
+AWS_REGION = "eu-central-1"
+KMS_KEY_ID = "your-kms-key-id"
+
+# Export encryption (optional - can use user passwords only)
+EXPORT_ENCRYPTION_KEY = "your-export-master-key"
+
+# Monitoring
+SENTRY_DSN = "your-sentry-dsn"
+
+# Storage buckets
+[[storage.buckets]]
+name = "data-exports"
+public = false
+file_size_limit = "100MB"
+allowed_mime_types = ["application/zip", "application/json"]
+
+[[storage.buckets]]
+name = "user-uploads"
+public = false
+file_size_limit = "50MB"
+allowed_mime_types = ["image/*", "video/*", "application/pdf"]
+
+[[storage.buckets]]
+name = "backups"
+public = false
+file_size_limit = "10GB"
+allowed_mime_types = ["application/gzip", "application/sql"]
+
+# Edge Functions
+[[functions]]
+name = "generate-data-export"
+verify_jwt = true
+# Triggered by: Database trigger or manual call
+
+[[functions]]
+name = "delete-account"
+verify_jwt = true
+# Triggered by: User action in UI
+
+# Database Hooks (optional)
+[db.webhooks]
+# Webhook to trigger backup verification
+# webhook_url = "https://your-backup-service.com/verify"
+
+# Realtime (optional - for live updates)
+[realtime]
+enabled = false
+# Enable if you need real-time updates for orders/tasks
+
+# Analytics
+[analytics]
+enabled = true
+# Anonymize IP addresses for GDPR compliance
+anonymize_ip = true

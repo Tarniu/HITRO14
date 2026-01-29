@@ -1,0 +1,36 @@
+      {/* Correct Consultation Date Modal */}
+      {consultationToCorrect && (
+        <CorrectConsultationDateModal
+          consultationId={consultationToCorrect.brandId}
+          brandName={consultationToCorrect.brandName}
+          currentDate={consultationToCorrect.scheduledDate || ''}
+          currentTime={consultationToCorrect.scheduledTime || '09:00'}
+          duration={consultationToCorrect.duration || 90}
+          onClose={() => setConsultationToCorrect(null)}
+          onSave={(newDate, newTime) => {
+            // Update consultation in user profile
+            if (user.profile?.myBrands) {
+              const brandIndex = user.profile.myBrands.findIndex(b => b.id === consultationToCorrect.brandId);
+              if (brandIndex !== -1 && user.profile.myBrands[brandIndex].consultationStatus) {
+                user.profile.myBrands[brandIndex].consultationStatus!.scheduledDate = newDate;
+                user.profile.myBrands[brandIndex].consultationStatus!.scheduledTime = newTime;
+                
+                // Construct full ISO datetime
+                const [hours, minutes] = newTime.split(':');
+                const scheduledDateTime = new Date(`${newDate}T${hours}:${minutes}:00`);
+                user.profile.myBrands[brandIndex].consultationStatus!.scheduledDateTime = scheduledDateTime.toISOString();
+                
+                console.log('✅ Consultation date corrected:', {
+                  brandId: consultationToCorrect.brandId,
+                  oldDate: consultationToCorrect.scheduledDate,
+                  newDate,
+                  newTime,
+                  scheduledDateTime: scheduledDateTime.toISOString()
+                });
+              }
+            }
+            
+            setConsultationToCorrect(null);
+          }}
+        />
+      )}
