@@ -1,0 +1,185 @@
+import { Controller, Get, Post, Query, Body, Param, Inject, NotFoundException, BadRequestException } from '@nestjs/common';
+import { SUPABASE_CLIENT } from '../core/database/database.module';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { IsOptional, IsEmail, IsUUID } from 'class-validator';
+
+class ResendInviteDto {
+  @IsOptional()
+  @IsUUID()
+  userId?: string;
+
+  @IsOptional()
+  @IsEmail()
+  email?: string;
+}
+
+@Controller('admin/contacts')
+export class AdminContactsController {
+  constructor(@Inject(SUPABASE_CLIENT) private readonly supabase: SupabaseClient) {}
+
+  @Get('history')
+  async history(@Query('email') email?: string, @Query('userId') userId?: string) {
+    if (!email && !userId) throw new BadRequestException('Provide email or userId');
+
+    const notifs: any[] = [];
+    const audits: any[] = [];
+
+    try {
+      if (userId) {
+        const { data: n1 } = await this.supabase
+          .from('notifications')
+          .select('*')
+          .eq('recipient_user_id', userId)
+          .order('created_at', { ascending: false })
+          .limit(100);
+        if (n1) notifs.push(...n1);
+
+        const { data: a1 } = await this.supabase
+          .from('audit_log')
+          .select('*')
+          .eq('user_id', userId)
+          .order('created_at', { ascending: false })
+          .limit(100);
+        if (a1) audits.push(...a1);
+      }
+
+      if (email) {
+        // Notifications mentioning email in subject/message or metadata->>email
+        const { data: n2 } = await this.supabase
+          .from('notifications')
+          .select('*')
+          .or(`subject.ilike.%${email}%,message.ilike.%${email}%`)
+          .order('created_at', { ascending: false })
+          .limit(100);
+        if (n2) notifs.push(...n2);
+
+        // Try metadata email equality
+        const { data: n3 } = await this.supabase
+          .from('notifications')
+          .select('*')
+          .filter("metadata->>email", 'eq', email)
+          .order('created_at', { ascending: false })
+          .limit(100);
+        if (n3) notifs.push(...n3);
+
+        // Look for notifications recorded specifically against recipient_email
+        const { data: n4 } = await this.supabase
+          .from('notifications')
+          .select('*')
+          .eq('recipient_email', email)
+          .order('created_at', { ascending: false })
+          .limit(100);
+        if (n4) notifs.push(...n4);
+
+        const { data: a2 } = await this.supabase
+          .from('audit_log')
+          .select('*')
+          .or(`details->>email.eq.${email},details::text.ilike.%${email}%`)
+          .order('created_at', { ascending: false })
+          .limit(100);
+        if (a2) audits.push(...a2);
+      }
+    } catch (err) {
+      // ignore and return whatever we have
+      console.warn('Failed to fetch contact history', err);
+    }
+
+    // Deduplicate by id
+    const uniqNotifs = Array.from(new Map(notifs.map((n: any) => [n.id, n])).values());
+    const uniqAudits = Array.from(new Map(audits.map((a: any) => [a.id, a])).values());
+
+    return { notifications: uniqNotifs, auditLog: uniqAudits };
+  }
+
+  @Post('resend')
+  async resendInvite(@Body() body: ResendInviteDto) {
+    const { userId, email } = body;
+    if (!userId && !email) throw new BadRequestException('Provide userId or email');
+
+    // Try to find user by id or email
+    let user: any = null;
+    try {
+      if (userId) {
+        const { data: u } = await this.supabase.from('users').select('*').eq('id', userId).maybeSingle();
+        user = u || null;
+      }
+
+      if (!user && email) {
+        const { data: u2 } = await this.supabase.from('users').select('*').eq('email', email).maybeSingle();
+        user = u2 || null;
+      }
+
+      const tenantId = process.env.DEFAULT_TENANT_ID;
+      if (!tenantId) {
+        console.error('Missing DEFAULT_TENANT_ID env var');
+        throw new BadRequestException('Server not configured: DEFAULT_TENANT_ID missing');
+      }
+
+      const recipient_user_id = user?.id || null;
+      const recipient_type = (user?.type || 'client').toUpperCase();
+      const targetEmail = email || (user && user.email);
+
+      const payload = {
+        tenant_id: tenantId,
+        recipient_user_id,
+        recipient_email: targetEmail || null,
+        recipient_type,
+        type: 'invitation',
+        priority: 'NORMAL',
+        channel: 'EMAIL',
+        subject: 'Zaproszenie do Hitro',
+        message: `Zaproszenie wysłane do ${targetEmail || 'adresu email'}`,
+        metadata: { email: targetEmail || null, reason: 'resend_invite' },
+        status: 'PENDING',
+        created_by: null,
+      } as any;
+
+      const { data: inserted, error: insertError } = await this.supabase.from('notifications').insert(payload).select().single();
+
+      if (!inserted || insertError) {
+        console.error('Failed to insert notification', insertError);
+        throw new BadRequestException('Failed to create notification');
+      }
+
+      // Record in audit_log
+      await this.supabase.from('audit_log').insert({
+        tenant_id: tenantId,
+        user_id: recipient_user_id,
+        action: 'invite.resend',
+        resource_type: 'user',
+        resource_id: recipient_user_id,
+        details: { email: targetEmail || null },
+      });
+
+      // Attempt to send email immediately (if target email present)
+      if (targetEmail) {
+        try {
+          // Dynamically import EmailService to avoid circular deps
+          const { EmailService } = await import('./email.service');
+          const emailSvc = new EmailService();
+
+          const html = `<p>Zaproszenie do platformy HITRO.</p><p>Kliknij <a href=\"https://app.hitro.app/invite?email=${encodeURIComponent(targetEmail)}\">tutaj</a> aby aktywować konto.</p>`;
+          const result = await emailSvc.sendInvite(targetEmail, 'Zaproszenie do Hitro', html);
+
+          // Update notification status based on send result
+          if (result && result.success) {
+            await this.supabase.from('notifications').update({ status: 'SENT' }).eq('id', inserted.id);
+            await this.supabase.from('notifications').update({ sent_at: new Date().toISOString() }).eq('id', inserted.id);
+          } else {
+            await this.supabase.from('notifications').update({ status: 'FAILED' }).eq('id', inserted.id);
+          }
+        } catch (err) {
+          console.error('Failed to send invite email immediately', err);
+          // leave notification as PENDING for retry by background job
+          await this.supabase.from('notifications').update({ status: 'PENDING' }).eq('id', inserted.id);
+        }
+      }
+
+      return { success: true, notification: inserted };
+    } catch (err) {
+      if (err instanceof BadRequestException) throw err;
+      console.error('Failed to resend invite', err);
+      throw new BadRequestException('Failed to resend invite');
+    }
+  }
+}
