@@ -13,6 +13,8 @@ import {
   CheckCircle
 } from 'lucide-react';
 
+import { useEffect, useState } from 'react';
+
 type ProductionPlanStepProps = {
   selectedPackage: Package;
   startDate?: string | null;

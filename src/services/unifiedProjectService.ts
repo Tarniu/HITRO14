@@ -188,9 +188,11 @@ export function createOrder(params: {
                 // Use eval to avoid parse-time `import.meta` errors in CommonJS test runners
                 // eslint-disable-next-line no-eval
                 const viteBase = eval('typeof import !== "undefined" ? import.meta?.env?.VITE_API_BASE_URL : undefined');
-                return viteBase || process.env?.VITE_API_BASE_URL || (globalThis as any).VITE_API_BASE_URL || '';
+                const procVite = (typeof process !== 'undefined' && (process as any).env && (process as any).env.VITE_API_BASE_URL) || '';
+                return viteBase || procVite || (globalThis as any).VITE_API_BASE_URL || '';
               } catch (e) {
-                return process.env?.VITE_API_BASE_URL || (globalThis as any).VITE_API_BASE_URL || '';
+                const procVite = (typeof process !== 'undefined' && (process as any).env && (process as any).env.VITE_API_BASE_URL) || '';
+                return procVite || (globalThis as any).VITE_API_BASE_URL || '';
               }
             }
             const apiBase = _getApiBase();

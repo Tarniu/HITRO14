@@ -6,7 +6,7 @@ import { User, Order, TalentProjectAssignment } from '../App';
 import { useOrders } from '../contexts/OrderContext';
 import { useUser } from '../contexts/UserContext';
 import { mockTalentProjectAssignments } from '../data/mockTalentAssignments';
-import { Users, LogOut, User as UserIcon, TrendingUp, Briefcase, MapPin, DollarSign, AlertTriangle, Zap, XCircle, CheckCircle, RotateCcw, HelpCircle, Calendar } from 'lucide-react';
+import { Users, LogOut, User as UserIcon, Plus, TrendingUp, Briefcase, MapPin, DollarSign, AlertTriangle, Zap, XCircle, CheckCircle, RotateCcw, HelpCircle, Calendar } from 'lucide-react';
 import { toast } from 'sonner';
 import { NotificationSystem } from './NotificationSystem';
 import { LanguageCurrencySelector } from './LanguageCurrencySelector';
@@ -44,6 +44,10 @@ import { SOPBrainDemoPage } from '../pages/SOPBrainDemoPage'; // SOP Brain AI Ma
 import { PlanDayScreen } from './scheduling/PlanDayScreen'; // Session Planning Module
 import { QuoteBuilder } from './quotes/QuoteBuilder'; // Quote Builder
 import { AutoQuoteWizard } from './quotes/AutoQuoteWizard'; // Auto-Quote Wizard
+import { CreateOrderForClientModal } from './admin/CreateOrderForClientModal'; // Quick create order modal for admins
+import { LaunchOrderWizardModal } from './admin/LaunchOrderWizardModal'; // Launcher for wizard with client selection
+import { OrderWizardWrapper } from './OrderWizardWrapper';
+import { ConfirmOrderModal } from './admin/ConfirmOrderModal';
 
 type AdminDashboardProps = {
   user: User;
@@ -53,7 +57,7 @@ type AdminDashboardProps = {
 };
 
 export function AdminDashboard({ user, onLogout, forceOpenProfile, defaultProfileTab }: AdminDashboardProps) {
-  const { orders: allOrders, updateOrder, deleteOrder, resetToMockData } = useOrders();
+  const { orders: allOrders, addOrder, updateOrder, deleteOrder, resetToMockData } = useOrders();
   const { allUsers } = useUser();
   
   console.log('🔴 AdminDashboard render:', { ordersCount: allOrders.length, orders: allOrders });
@@ -69,6 +73,15 @@ export function AdminDashboard({ user, onLogout, forceOpenProfile, defaultProfil
   const [autoQuoteWizardOpen, setAutoQuoteWizardOpen] = useState(false); // Auto-Quote Wizard
   const [editingQuoteId, setEditingQuoteId] = useState<string | null>(null); // Quote being edited
   const [pmApplicationCount, setPMApplicationCount] = useState(0); // NEW: Count of PM applications
+
+  // Create menu / modal
+  const [showCreateMenu, setShowCreateMenu] = useState(false);
+  const [showCreateOrderModal, setShowCreateOrderModal] = useState(false);
+  const [showConfirmOrderModal, setShowConfirmOrderModal] = useState(false);
+  const [showOrderWizardModal, setShowOrderWizardModal] = useState(false);
+  const [orderWizardClient, setOrderWizardClient] = useState<User | null>(null);
+  const [orderWizardPackageId, setOrderWizardPackageId] = useState<string | undefined>(undefined);
+  const [showLaunchOrderWizardModal, setShowLaunchOrderWizardModal] = useState(false);
 
   // Load application counts
   useEffect(() => {
@@ -87,6 +100,7 @@ export function AdminDashboard({ user, onLogout, forceOpenProfile, defaultProfil
   const unpaidOrders = allOrders.filter(o => o.paymentStatus !== 'PAID' && o.status !== 'cancelled' && o.status !== 'rejected');
   
   const allTalents = allUsers.filter((u: User) => u.type === 'talent');
+  const clients = allUsers.filter((u: User) => u.type === 'client');
   
   // NEW: Aggregate all brand consultations from all users
   const allConsultations = allUsers.flatMap((user) => {
@@ -212,6 +226,40 @@ export function AdminDashboard({ user, onLogout, forceOpenProfile, defaultProfil
               {/* Language & Currency Selector */}
               <LanguageCurrencySelector />
               
+              {/* Create menu */}
+              <div className="relative">
+                <button
+                  onClick={() => setShowCreateMenu(v => !v)}
+                  className="p-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg flex items-center gap-2"
+                  title="Create"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+                {showCreateMenu && (
+                  <div className="absolute right-0 mt-2 w-64 bg-white border border-gray-200 rounded-lg shadow-lg z-50">
+                    <button
+                      onClick={() => { setShowCreateOrderModal(true); setShowCreateMenu(false); }}
+                      className="w-full text-left p-3 hover:bg-gray-50"
+                    >
+                      Create order (quick)
+                    </button>
+                    <button
+                      onClick={() => { setShowLaunchOrderWizardModal(true); setShowCreateMenu(false); }}
+                      className="w-full text-left p-3 hover:bg-gray-50"
+                    >
+                      Create order (wizard)
+                    </button>
+                    <button
+                      onClick={() => { setShowConfirmOrderModal(true); setShowCreateMenu(false); }}
+                      className="w-full text-left p-3 hover:bg-gray-50"
+                    >
+                      Confirm order
+                    </button>
+                    {/* Future: other create actions */}
+                  </div>
+                )}
+              </div>
+
               <div className="flex items-center gap-3">
                 <img
                   src={user.avatar}
@@ -223,6 +271,61 @@ export function AdminDashboard({ user, onLogout, forceOpenProfile, defaultProfil
                   <p className="text-xs text-gray-500">Admin</p>
                 </div>
               </div>
+
+              {/* Create Order Modal */}
+              {showCreateOrderModal && (
+                <CreateOrderForClientModal
+                  clients={clients}
+                  packages={packages}
+                  onClose={() => setShowCreateOrderModal(false)}
+                  onCreate={(order) => {
+                    addOrder(order);
+                    setShowCreateOrderModal(false);
+                    toast.success('Order created', { description: 'Utworzono szkic zamówienia' });
+                  }}
+                />
+              )}
+
+              {/* Launch Order Wizard (choose client) */}
+              {showLaunchOrderWizardModal && (
+                <LaunchOrderWizardModal
+                  clients={clients}
+                  onClose={() => setShowLaunchOrderWizardModal(false)}
+                  onLaunch={(client, packageId) => {
+                    setOrderWizardClient(client);
+                    setOrderWizardPackageId(packageId);
+                    setShowOrderWizardModal(true);
+                  }}
+                />
+              )}
+
+              {/* Order Wizard Modal (full wizard) */}
+              {showOrderWizardModal && orderWizardClient && (
+                <OrderWizardWrapper
+                  user={orderWizardClient}
+                  onClose={() => { setShowOrderWizardModal(false); setOrderWizardClient(null); setOrderWizardPackageId(undefined); }}
+                  onComplete={(order) => {
+                    addOrder(order);
+                    setShowOrderWizardModal(false);
+                    setOrderWizardClient(null);
+                    setOrderWizardPackageId(undefined);
+                    toast.success('Order created via Wizard');
+                  }}
+                  preselectedPackageId={orderWizardPackageId}
+                />
+              )}
+
+              {/* Confirm Order Modal */}
+              {showConfirmOrderModal && (
+                <ConfirmOrderModal
+                  orders={allOrders}
+                  onClose={() => setShowConfirmOrderModal(false)}
+                  onConfirm={(orderId) => {
+                    updateOrder(orderId, { status: 'confirmed' });
+                    setShowConfirmOrderModal(false);
+                  }}
+                />
+              )}
               <button
                 onClick={() => setShowProfile(true)}
                 className="p-2 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors"

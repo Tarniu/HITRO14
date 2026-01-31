@@ -12,11 +12,33 @@ import { ClientDashboard } from "./components/ClientDashboard";
 import { TalentDashboard } from "./components/TalentDashboard";
 import { AdminDashboard } from "./components/AdminDashboard";
 import { FloatingChatWidget } from "./components/FloatingChatWidget";
-import { supabase } from "./lib/supabase";
+import { supabase, isMockSupabase } from "./lib/supabase";
 import { mockUsers } from "./data/mockData";
 import { ParticipantPortal } from "./components/scheduling/ParticipantPortal";
 
 function AppContent() {
+  const REQUIRE_REAL = (import.meta.env.VITE_REQUIRE_REAL_SUPABASE === 'true');
+  // If the project is configured to require real Supabase keys, show an explicit error overlay
+  if (REQUIRE_REAL && isMockSupabase) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-red-50 p-6">
+        <div className="max-w-xl bg-white p-8 rounded-2xl shadow-lg border border-red-200">
+          <h2 className="text-xl font-bold text-red-700 mb-2">Konfiguracja Supabase nieprawidłowa</h2>
+          <p className="text-sm text-gray-700 mb-4">Masz ustawione <code>VITE_REQUIRE_REAL_SUPABASE=true</code>, ale brakuje zmiennych środowiskowych <code>VITE_SUPABASE_URL</code> i/lub <code>VITE_SUPABASE_ANON_KEY</code>. Aplikacja nie może działać z danymi MOCK.</p>
+          <p className="text-sm text-gray-700 mb-4">Dodaj plik <code>.env.local</code> w katalogu projektu z następującą zawartością (wypełnij wartości):</p>
+          <pre className="bg-gray-100 p-3 rounded text-xs">VITE_SUPABASE_URL=https://your-project.supabase.co
+VITE_SUPABASE_ANON_KEY=your-anon-key
+VITE_API_BASE_URL=http://localhost:3002
+VITE_REQUIRE_REAL_SUPABASE=true</pre>
+          <div className="mt-4 flex gap-3">
+            <button onClick={() => window.location.reload()} className="px-3 py-2 bg-red-600 text-white rounded">Spróbuj ponownie</button>
+            <a target="_blank" rel="noreferrer" href="https://supabase.com" className="px-3 py-2 border rounded">Supabase</a>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   const { currentUser, setCurrentUser } = useUser();
   const [forceOpenProfile] = useState(false);
   const [devPanelOpen, setDevPanelOpen] = useState(false);

@@ -159,14 +159,23 @@ function _getViteEnv(name: string) {
     // Avoid parse-time import.meta usage via eval
     // eslint-disable-next-line no-eval
     const val = eval(`typeof import !== 'undefined' ? import.meta?.env?.${name} : undefined`);
-    return val || (process.env as any)[name] || (globalThis as any)[name];
+    const procVal = (typeof process !== 'undefined' && (process as any).env && (process as any).env[name]) || '';
+    return val || procVal || (globalThis as any)[name];
   } catch (e) {
-    return (process.env as any)[name] || (globalThis as any)[name];
+    const procVal = (typeof process !== 'undefined' && (process as any).env && (process as any).env[name]) || '';
+    return procVal || (globalThis as any)[name];
   }
 }
 
 const supabaseUrl = _getViteEnv('VITE_SUPABASE_URL') as string | undefined;
 const supabaseAnonKey = _getViteEnv('VITE_SUPABASE_ANON_KEY') as string | undefined;
+const requireReal = (_getViteEnv('VITE_REQUIRE_REAL_SUPABASE') === 'true');
+
+// Debug: log resolved Vite envs at module init (will appear in browser console in dev)
+// eslint-disable-next-line no-console
+console.log('[Supabase][env] VITE_SUPABASE_URL=', supabaseUrl, 'VITE_SUPABASE_ANON_KEY present=', !!supabaseAnonKey, 'VITE_REQUIRE_REAL_SUPABASE=', requireReal);
+
+export const isMockSupabase = !(supabaseUrl && supabaseAnonKey);
 
 export const supabase = (supabaseUrl && supabaseAnonKey)
   ? createClient(supabaseUrl, supabaseAnonKey)
@@ -175,6 +184,12 @@ export const supabase = (supabaseUrl && supabaseAnonKey)
 if (!supabaseUrl || !supabaseAnonKey) {
   // eslint-disable-next-line no-console
   console.warn('[Supabase] Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY. Using mock client.');
+  if (requireReal) {
+    // eslint-disable-next-line no-console
+    console.error('[Supabase] VITE_REQUIRE_REAL_SUPABASE=true but VITE_SUPABASE_* vars are missing. Aborting to avoid using mock data.');
+    // In development, throw to fail fast. In production Vite, this will still surface an error in console.
+    throw new Error('VITE_REQUIRE_REAL_SUPABASE=true but VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY not set');
+  }
 }
 
 // Export type for TypeScript

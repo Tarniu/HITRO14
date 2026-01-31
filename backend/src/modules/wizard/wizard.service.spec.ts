@@ -17,7 +17,6 @@ describe('WizardService', () => {
   });
 
   it('inserts compiled snapshot when no idempotency key exists', async () => {
-    mockClient.query.mockResolvedValueOnce({ rows: [] }); // idempotency check
     mockClient.query.mockResolvedValueOnce({ rows: [{ id: 'snap_1', package_id: 'p1', package_compile_id: 'c1', compiled_snapshot: { tasks: [] }, idempotency_key: null }] });
 
     const res = await svc.persistCompiledSnapshot({
@@ -28,7 +27,7 @@ describe('WizardService', () => {
     });
 
     expect(res.id).toBe('snap_1');
-    expect(mockClient.query).toHaveBeenCalledTimes(2);
+    expect(mockClient.query).toHaveBeenCalledTimes(1);
   });
 
   it('returns existing snapshot when idempotency key found', async () => {

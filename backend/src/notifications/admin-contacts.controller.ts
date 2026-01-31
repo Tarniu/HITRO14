@@ -134,11 +134,49 @@ export class AdminContactsController {
         created_by: null,
       } as any;
 
-      const { data: inserted, error: insertError } = await this.supabase.from('notifications').insert(payload).select().single();
+      // Try inserting notification; if the DB doesn't have recipient_email column
+      // (migration not applied), retry without it. Provide clearer error messages for
+      // NOT NULL recipient_user_id constraint.
+      let inserted: any = null;
+      try {
+        const res = await this.supabase.from('notifications').insert(payload).select().single();
+        inserted = res.data;
+        if (res.error) throw res.error;
+      } catch (insertError: any) {
+        console.warn('Initial notification insert failed', insertError?.message || insertError);
 
-      if (!inserted || insertError) {
-        console.error('Failed to insert notification', insertError);
-        throw new BadRequestException('Failed to create notification');
+        // Detect missing column error from Supabase / PostgREST
+        const missingColumn = insertError?.message?.includes("Could not find the 'recipient_email' column") ||
+          (insertError?.details && insertError.details.includes("recipient_email"));
+
+        if (missingColumn) {
+          // Retry without recipient_email for backward compatibility
+          const { recipient_email: _drop, ...payloadNoEmail } = payload as any;
+          try {
+            const r2: any = await this.supabase.from('notifications').insert(payloadNoEmail).select().single();
+            inserted = r2.data;
+            if (r2.error) throw r2.error;
+          } catch (err2: any) {
+            console.error('Retry insert without recipient_email failed', err2);
+            // If recipient_user_id is required by schema, surface a clear message
+            if (err2?.code === '23502' || (err2?.message && err2.message.includes('null value in column "recipient_user_id"')) ) {
+              throw new BadRequestException('Database requires recipient_user_id to be NOT NULL — run migrations to allow external emails or provide userId');
+            }
+
+            throw new BadRequestException('Failed to create notification');
+          }
+        }
+
+        // Other insert errors
+        if (!inserted) {
+          console.error('Failed to insert notification', insertError);
+          // Specific: null recipient_user_id constraint
+          if (insertError?.code === '23502' || (insertError?.message && insertError.message.includes('null value in column "recipient_user_id"'))) {
+            throw new BadRequestException('Database requires recipient_user_id to be NOT NULL — run migrations to allow external emails or provide userId');
+          }
+
+          throw new BadRequestException('Failed to create notification');
+        }
       }
 
       // Record in audit_log

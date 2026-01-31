@@ -1,11 +1,11 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Inject } from '@nestjs/common';
 import { Pool } from 'pg';
 import { DATABASE_POOL } from '../../core/database/database.module';
 
 @Injectable()
 export class WizardService {
   private readonly logger = new Logger(WizardService.name);
-  constructor(@DATABASE_POOL() private pool: Pool) {}
+  constructor(@Inject(DATABASE_POOL) private pool: Pool) {}
 
   /**
    * Persist compile snapshot in `compiled_plan_snapshots` table and return stored row

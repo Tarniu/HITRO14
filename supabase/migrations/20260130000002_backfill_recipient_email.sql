@@ -11,14 +11,14 @@ WHERE recipient_email IS NULL
   AND (metadata->> 'email') <> '';
 
 -- As a fallback, try to extract an email-like token from subject or message
--- This is conservative: we only fill when a single regexp match is present
+-- Use substring(... from ...) because set-returning functions (regexp_matches) cannot be used directly in UPDATE
 UPDATE public.notifications
-SET recipient_email = (regexp_matches(subject, '([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})', 'i'))[1]
+SET recipient_email = substring(subject from '([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})')
 WHERE recipient_email IS NULL
   AND subject ~ '([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})';
 
 UPDATE public.notifications
-SET recipient_email = (regexp_matches(message, '([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})', 'i'))[1]
+SET recipient_email = substring(message from '([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})')
 WHERE recipient_email IS NULL
   AND message ~ '([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})';
 

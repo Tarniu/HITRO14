@@ -1,10 +1,12 @@
 import { X } from 'lucide-react';
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { useUser } from '../contexts/UserContext';
 import { OrderWizardV3 } from './OrderWizardV3';
 import { PackageCardData } from '../types/PackageCardData';
 import { ExitWarningModal } from './order-wizard/ExitWarningModal';
 import { DraftManagerModal } from './order-wizard/DraftManagerModal';
 import { SessionTimerCards } from './order-wizard/SessionTimerCards';
+import { ContactHistoryModal } from './admin/ContactHistoryModal';
 import { useAutoSave } from '../hooks/useAutoSave';
 import { useExitWarning } from '../hooks/useExitWarning';
 import { getMostRecentDraft, deleteDraft } from '../utils/orderDraftManager';
@@ -48,6 +50,11 @@ export function OrderWizardWrapper({
   
   // NEW: Store initial draft state for restore on "Exit without saving"
   const [initialDraftSnapshot, setInitialDraftSnapshot] = useState<any | null>(null);
+
+  // Contact history modal state
+  const [isContactModalOpen, setIsContactModalOpen] = useState(false);
+  const [contactModalEmail, setContactModalEmail] = useState<string | undefined>(undefined);
+  const [contactModalUserId, setContactModalUserId] = useState<string | undefined>(undefined);
 
   // Derived state - get currentStep from wizardState
   const currentStep = wizardState.currentStepNumber || 1;
@@ -329,6 +336,37 @@ export function OrderWizardWrapper({
               <div>
                 <h2 className="text-lg font-bold text-gray-900">Nowe zamówienie</h2>
                 <p className="text-sm text-gray-600">Skonfiguruj swój projekt filmowy</p>
+
+                {/* Admin acting on behalf banner */}
+                {(() => {
+                  const { currentUser } = useUser();
+                  if (currentUser && currentUser.type === 'admin' && user && (user as any).type === 'client') {
+                    const client = user as any;
+                    const email = client?.email;
+                    const isUuid = client?.id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(client.id);
+
+                    return (
+                      <div className="mt-3 p-3 bg-yellow-50 border-l-4 border-yellow-400 text-sm text-yellow-800 rounded">
+                        <strong>Uwaga:</strong> Tworzysz zamówienie jako <span className="font-medium">Admin</span> w imieniu klienta: <span className="font-semibold">{client.name}</span>
+                        {email && (
+                          <div className="mt-2 text-sm text-yellow-900">
+                            {isUuid ? (
+                              // Registered user -> link to their profile
+                              <a href={`/admin/users/${client.id}`} className="underline text-yellow-900">{email}</a>
+                            ) : (
+                              // Not registered -> open contact history modal
+                              <div className="flex flex-col">
+                                <div className="text-sm text-yellow-800 mb-1">Użytkownik nie ma zarejestrowanego konta</div>
+                                <button onClick={() => { setContactModalEmail(email); setContactModalUserId(undefined); setIsContactModalOpen(true); }} className="underline text-yellow-900">{email}</button>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  }
+                  return null;
+                })()}
               </div>
             </div>
             
@@ -375,6 +413,14 @@ export function OrderWizardWrapper({
         userId={user.id}
         onResumeDraft={handleResumeDraft}
         onDeleteDraft={handleDeleteDraft}
+      />
+
+      {/* Contact History Modal (for non-registered emails) */}
+      <ContactHistoryModal
+        isOpen={isContactModalOpen}
+        onClose={() => setIsContactModalOpen(false)}
+        email={contactModalEmail}
+        userId={contactModalUserId}
       />
     </>
   );

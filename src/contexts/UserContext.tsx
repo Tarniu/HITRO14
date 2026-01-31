@@ -2,6 +2,7 @@ import { createContext, useContext, useState, useEffect, ReactNode } from 'react
 import type { User } from '../types/core';
 import { Brand, UserLocation, UserAvailability, TalentGearItem } from '../types/userProfile';
 import { supabase } from '../lib/supabase';
+import { mockUsers } from '../data/mockData';
 // import { ensureUser } from '../lib/ensureUser'; // Nie używamy - powoduje pętlę
 
 type AppUserProfile = {
@@ -39,6 +40,7 @@ type UserContextValue = {
   currentUser: AppUser | null;
   allUsers: AppUser[]; // All users in the system
   setCurrentUser: (user: AppUser | null) => void;
+  addUser: (user: AppUser) => void;
   updateUser: (updates: Partial<AppUser>) => void;
   updateUserProfile: (updates: Partial<AppUserProfile>) => void;
   addBrand: (brand: Brand) => void;
@@ -275,7 +277,7 @@ export function UserProvider({ children }: UserProviderProps) {
               rewardHistory: [],
             };
             console.log('🔧 Using fallback user:', fallbackUser, 'user_type from metadata:', metadata.user_type);
-            setCurrentUserState(fallbackUser);
+                    setCurrentUserState(fallbackUser);
             setAllUsers([fallbackUser]);
             
             // Try to create user in database
@@ -288,7 +290,7 @@ export function UserProvider({ children }: UserProviderProps) {
             }
             return;
           }
-          
+
           // If we have data, use it
           if (row) {
             console.log('✅ User profile loaded from database:', {
@@ -302,6 +304,9 @@ export function UserProvider({ children }: UserProviderProps) {
             setAllUsers([appUser]);
           }
         } catch (err) {
+          console.error('❌ Unexpected error loading user profile:', err);
+          // Create fallback user on exception too
+
           console.error('❌ Unexpected error loading user profile:', err);
           // Create fallback user on exception too
           const metadata = session.user.user_metadata || {};
@@ -339,6 +344,32 @@ export function UserProvider({ children }: UserProviderProps) {
     };
   }, []);
 
+  // DEV: Seed allUsers with mockUsers and merge with session user when available
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    try {
+      console.log('🎯 DEV: Seeding UserContext.allUsers from mockUsers:', mockUsers.length);
+      // Merge mock users with any existing users without duplicates
+      setAllUsers(prev => {
+        const byId: Record<string, AppUser> = {};
+        (prev || []).forEach(u => { if (u && u.id) byId[u.id] = u; });
+        (mockUsers || []).forEach((mu: any) => {
+          if (!byId[mu.id]) {
+            byId[mu.id] = {
+              ...mu,
+              profile: mu.profile || { myBrands: [], myLocations: [], myGear: [], scheduledConsultations: [] },
+            } as AppUser;
+          }
+        });
+        const merged = Object.values(byId);
+        console.log('🎯 DEV: UserContext.allUsers merged count:', merged.length);
+        return merged;
+      });
+    } catch (e) {
+      console.error('❌ DEV: Failed to seed mock users:', e);
+    }
+  }, [currentUser]);
+
   // Save user to localStorage whenever it changes
   useEffect(() => {
     // ============================================
@@ -375,6 +406,20 @@ export function UserProvider({ children }: UserProviderProps) {
       setAllUsers([]);
     }
   };
+
+  // Add a user to the system (used by Admin UIs to create lightweight client records)
+  const addUser = (user: AppUser) => {
+    setAllUsers(prev => {
+      if (prev.some(u => u.id === user.id)) return prev;
+      return [...prev, user];
+    });
+
+    // Persist only if a valid UUID is provided
+    const isValidUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(user.id);
+    if (isValidUUID) {
+      void saveUserToDb(user);
+    }
+  }; 
 
   const updateUser = (updates: Partial<AppUser>) => {
     if (!currentUser) return;
