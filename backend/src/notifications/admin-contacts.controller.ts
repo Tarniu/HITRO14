@@ -71,12 +71,16 @@ export class AdminContactsController {
           .limit(100);
         if (n4) notifs.push(...n4);
 
-        const { data: a2 } = await this.supabase
+        // Query audit_log by email in details JSON field
+        const { data: a2, error: a2Error } = await this.supabase
           .from('audit_log')
           .select('*')
-          .or(`details->>email.eq.${email},details::text.ilike.%${email}%`)
+          .eq('details->>email', email)
           .order('created_at', { ascending: false })
           .limit(100);
+        if (a2Error) {
+          console.warn('[AdminContacts] audit_log query error:', a2Error);
+        }
         if (a2) audits.push(...a2);
       }
     } catch (err) {
@@ -134,6 +138,14 @@ export class AdminContactsController {
         created_by: null,
       } as any;
 
+      // Helpful debug logging for runtime issues (tenant id, target email)
+      console.log('[AdminContacts] Resend payload:', JSON.stringify({
+        tenantId,
+        recipient_user_id: recipient_user_id ? '[has id]' : null,
+        recipient_email: payload.recipient_email,
+        recipient_type: payload.recipient_type,
+      }));
+
       // Try inserting notification; if the DB doesn't have recipient_email column
       // (migration not applied), retry without it. Provide clearer error messages for
       // NOT NULL recipient_user_id constraint.
@@ -180,14 +192,24 @@ export class AdminContactsController {
       }
 
       // Record in audit_log
-      await this.supabase.from('audit_log').insert({
-        tenant_id: tenantId,
-        user_id: recipient_user_id,
-        action: 'invite.resend',
-        resource_type: 'user',
-        resource_id: recipient_user_id,
-        details: { email: targetEmail || null },
-      });
+      try {
+        const auditResult = await this.supabase.from('audit_log').insert({
+          tenant_id: tenantId,
+          user_id: recipient_user_id,
+          action: 'invite.resend',
+          resource_type: 'user',
+          resource_id: recipient_user_id,
+          details: { email: targetEmail || null },
+        });
+        
+        if (auditResult.error) {
+          console.error('[AdminContacts] Failed to insert audit_log:', auditResult.error);
+        } else {
+          console.log('[AdminContacts] Audit log inserted successfully');
+        }
+      } catch (auditErr) {
+        console.error('[AdminContacts] Exception inserting audit_log:', auditErr);
+      }
 
       // Attempt to send email immediately (if target email present)
       if (targetEmail) {
